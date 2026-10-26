@@ -36,6 +36,9 @@ brew install awscli
 brew install 1password-cli
 brew install watch
 brew install jo
+brew install arp-scan
+brew install egctl
+brew install regclient
 ```
 
 ### coredns

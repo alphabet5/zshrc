@@ -25,3 +25,5 @@ for file in $(ls $MYDIR/remote-run); do source $MYDIR/remote-run/$file;done;
 for file in $(ls $MYDIR/temp); do source $MYDIR/temp/$file;done;
 
 export PATH="/Users/john.burt/.local/bin:$PATH"
+
+eval "$(direnv hook zsh)"

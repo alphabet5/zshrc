@@ -113,3 +113,63 @@ function nb-add-ips() {
     nb-add-ip "$ip" "$description" "$dns"
   done
 }
+
+# Send a single PATCH to NetBox. endpoint may be absolute (/api/...) or a full URL.
+# NOTE: do not name the path variable `path` -- in zsh it is tied to $PATH.
+function _nb-patch-one() {
+  local endpoint="$1"
+  local body="$2"
+
+  # Trim possible trailing CRs (Windows line endings)
+  endpoint=${endpoint%$'\r'}
+  body=${body%$'\r'}
+
+  # Strip one layer of surrounding single quotes (forgiving for copy/paste)
+  [[ "$body" == \'*\' ]] && body=${body#\'} && body=${body%\'}
+
+  [[ -z "$endpoint" || -z "$body" ]] && return 0
+
+  # Allow either a full URL or a path relative to $NETBOX_URL
+  local url="$endpoint"
+  [[ "$url" != http* ]] && url="$NETBOX_URL/${endpoint#/}"
+
+  echo "Patching $url"
+  echo "  payload: $body"
+
+  local resp_file http_code
+  resp_file=$(mktemp)
+  http_code=$(
+    curl --silent --show-error --no-progress-meter \
+      --request PATCH \
+      --header "Authorization: Token $NETBOX_TOKEN" \
+      --header "Content-Type: application/json" \
+      --header "Accept: application/json" \
+      --data "$body" \
+      --output "$resp_file" \
+      --write-out "%{http_code}" \
+      "$url"
+  )
+
+  if [[ "$http_code" =~ ^2 ]]; then
+    echo "✅ $endpoint updated ($http_code)"
+  else
+    echo "❌ $endpoint failed ($http_code)"
+    cat "$resp_file"
+  fi
+  rm -f "$resp_file"
+}
+
+# PATCH NetBox objects.
+#   Single:  nb-patch <path> '<json_body>'
+#   Bulk:    nb-patch < patch-list.tsv      (each line: <path>\t<json_body>)
+function nb-patch() {
+  if [[ -n "$1" ]]; then
+    _nb-patch-one "$1" "$2"
+  else
+    while IFS=$'\t' read -r endpoint body || [[ -n "$endpoint$body" ]]; do
+      [[ -z "$endpoint" ]] && continue
+      _nb-patch-one "$endpoint" "$body"
+    done
+  fi
+}
+

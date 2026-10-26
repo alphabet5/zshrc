@@ -34,6 +34,10 @@ def netbox(method="GET", path="", params={}, value=None):
         full_url = path
     else:
         full_url = f"{nb_url.rstrip('/')}/{path.lstrip('/')}"
+    if params:
+        logger.info(f"{method} {full_url} {params}")
+    else:
+        logger.info(f"{method} {full_url}")
     if method == "GET":
         return requests.get(full_url, headers=nb_headers, params=params)
     elif method == "PATCH":
@@ -50,6 +54,7 @@ def netbox(method="GET", path="", params={}, value=None):
 
 
 def get_device(name):
+    logger.info(f"Looking up device: {name}")
     params = {"name__ic": name}
     devices = netbox(path="/api/dcim/devices/", params=params).json()
     if devices["count"] != 0:
@@ -293,37 +298,49 @@ if __name__ == "__main__":
         all_devices = []
         devices = netbox(path="/api/dcim/devices/", params={"limit": 1000}).json()
         all_devices = all_devices + devices["results"]
+        logger.info(f"Fetched {len(all_devices)}/{devices['count']} devices")
         while devices["next"] is not None:
             devices = netbox(path=devices["next"]).json()
             all_devices = all_devices + devices["results"]
+            logger.info(f"Fetched {len(all_devices)}/{devices['count']} devices")
         virtual_machines = netbox(
             path="/api/virtualization/virtual-machines/", params={"limit": 1000}
         ).json()
         all_devices = all_devices + virtual_machines["results"]
+        logger.info(f"Fetched {len(virtual_machines['results'])}/{virtual_machines['count']} virtual machines")
         while virtual_machines["next"] is not None:
             virtual_machines = netbox(path=virtual_machines["next"]).json()
             all_devices = all_devices + virtual_machines["results"]
+            logger.info(f"Fetched {len(all_devices)} devices+VMs so far")
+        logger.info(f"Done. {len(all_devices)} devices+VMs total")
         print(json.dumps(all_devices, indent=4))
     elif args.action == "interfaces":
         all_interfaces = []
         interfaces = netbox(path="/api/dcim/interfaces/", params={"limit": 1000}).json()
         all_interfaces = all_interfaces + interfaces["results"]
+        logger.info(f"Fetched {len(all_interfaces)}/{interfaces['count']} interfaces")
         while interfaces["next"] is not None:
             interfaces = netbox(path=interfaces["next"]).json()
             all_interfaces = all_interfaces + interfaces["results"]
+            logger.info(f"Fetched {len(all_interfaces)}/{interfaces['count']} interfaces")
+        logger.info(f"Done. {len(all_interfaces)} interfaces total")
         print(json.dumps(all_interfaces, indent=4))
     elif args.action in ["ip", "ips"]:
         all_ips = []
         params = {"limit": 10000}
         ips = netbox(path="/api/ipam/ip-addresses/", params=params).json()
         all_ips = all_ips + ips["results"]
+        logger.info(f"Fetched {len(all_ips)}/{ips['count']} IPs")
         while ips["next"] is not None:
             ips = netbox(path=ips["next"]).json()
             all_ips = all_ips + ips["results"]
+            logger.info(f"Fetched {len(all_ips)}/{ips['count']} IPs")
+        logger.info(f"Done. {len(all_ips)} IPs total")
         for ip in all_ips:
             print(json.dumps(ip))
     elif args.action in ["detail", "details"]:
         for host in args.vars:
+            logger.info(f"Getting details for {host}")
             d = dict()
             device = get_device(host)["results"][0]
             d["name"] = device["name"]

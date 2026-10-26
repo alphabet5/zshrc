@@ -60,6 +60,18 @@ match log_level:
         logger.setLevel(logging.INFO)
 
 
+def host_log(host, message, level=logging.INFO):
+    """Write in-progress output/status to stderr, prefixing every line with
+    the host so parallel runs stay attributable. stdout is reserved for the
+    final JSON results."""
+    text = message if isinstance(message, str) else json.dumps(message, default=str)
+    lines = text.splitlines()
+    if not lines and text:
+        lines = [text]
+    for line in lines:
+        logger.log(level, f"{host}: {line}")
+
+
 def is_open(ip, port, timeout=5):
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(timeout)
@@ -151,12 +163,13 @@ def run(var, commands, timing, scripts, local, agent_forwarding=True):
             output[c] = try_parse_json(out.stdout)
             errors[c] = out.stderr
             simple=output[c]
+            host_log(var, output[c])
         return var, output, errors, simple
     else:
         for retries in range(100):
             try:
                 conn = connect(var, agent_forwarding=agent_forwarding)
-                logging.info("Connected to " + var)
+                host_log(var, "Connected.")
                 for command in commands:
                     if timing > 0:
                         o = conn.send_command_timing(
@@ -168,7 +181,7 @@ def run(var, commands, timing, scripts, local, agent_forwarding=True):
                         o = conn.send_command(command, read_timeout=120)
                     output[command] = try_parse_json(o)
                     simple = output[command]
-                    logger.info(try_parse_json(o))
+                    host_log(var, o)
                 for script_file, script in scripts.items():
                     if timing > 0:
                         o = conn.send_command_timing(
@@ -187,27 +200,23 @@ def run(var, commands, timing, scripts, local, agent_forwarding=True):
                         )
                     output[script] = try_parse_json(o)
                     simple = output[script]
-                    logger.info(try_parse_json(o))
+                    host_log(var, o)
                 conn.disconnect()
                 return var, output, errors, simple
             except NetmikoTimeoutException:
-                logging.info(f"Timeout on {var}")
+                host_log(var, "Timeout")
                 if retries >= 2:
                     errors["timeout"] = "Timeout after 3 retries"
                     return var, output, errors, simple
                 sleep(1)
             except NetMikoAuthenticationException:
-                logging.info(
-                    f"Authentication error on {var}" + "\n" + traceback.format_exc()
-                )
+                host_log(var, "Authentication error\n" + traceback.format_exc())
                 if retries >= 0:
                     errors["authentication"] = "Authentication error."
                     return var, output, errors, simple
                 sleep(5)
             except:
-                logging.info(
-                    "Unhandled exception on " + var + "\n" + traceback.format_exc()
-                )
+                host_log(var, "Unhandled exception\n" + traceback.format_exc())
                 try:
                     conn.disconnect()
                 except:

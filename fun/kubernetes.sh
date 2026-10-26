@@ -1,8 +1,8 @@
 seal(){
     if [ -z "$KUBESEAL_CERT" ]; then
-        echo -n $1 | kubeseal --scope=$KUBESEAL_SCOPE --raw --from-file=/dev/stdin --controller-namespace=$KUBESEAL_NAMESPACE --controller-name=$KUBESEAL_CONTROLLER_NAME
+        echo -n $1 | kubeseal --controller-namespace=$KUBESEAL_NAMESPACE --controller-name=$KUBESEAL_CONTROLLER_NAME --scope=$KUBESEAL_SCOPE --raw --from-file=/dev/stdin && echo ''
     else
-        echo -n $1 | kubeseal --scope=$KUBESEAL_SCOPE --raw --from-file=/dev/stdin --cert=$KUBESEAL_CERT
+        echo -n $1 | kubeseal --scope=$KUBESEAL_SCOPE --raw --from-file=/dev/stdin --cert=$KUBESEAL_CERT && echo ''
     fi
 }
 sealnc() {
@@ -56,7 +56,7 @@ k() {
       ;;
   esac
   case "$1" in
-    ex|exsh|sniff|nsenter|l|delete|)
+    ex|exsh|sniff|env|nsenter|l|delete|)
       if [ $3 ]; then
         pod=($(kgp $2 $3))
         podnt=($(kgpnt $2 $3))
@@ -95,6 +95,15 @@ k() {
         else
             echo "Pod namespace or name not found."
         fi
+      ;;
+    env)
+      echo "kubectl get pod -n \"${pod[1]}\" \"${pod[2]}\" -o yaml | yq '.status.containerStatuses[0].containerID' | sed -r 's/containerd:\/\/(.*)/\1/g'"
+      cid=$(kubectl get pod -n "${pod[1]}" "${pod[2]}" -o yaml | yq '.status.containerStatuses[0].containerID' | sed -r 's/containerd:\/\/(.*)/\1/g')
+      echo "kubectl get pod -n \"${pod[1]}\" \"${pod[2]}\" -o yaml | yq '.spec.nodeName'"
+      node=$(kubectl get pod -n "${pod[1]}" "${pod[2]}" -o yaml | yq '.spec.nodeName')
+      echo "ssh $node \"sudo ... crictl inspect -o yaml $cid\" | yq '.info.runtimeSpec.process.env[]'"
+      ssh $node "sudo CRI_CONFIG_FILE=/var/lib/rancher/rke2/agent/etc/crictl.yaml /var/lib/rancher/rke2/bin/crictl inspect -o yaml $cid" \
+        | yq '.info.runtimeSpec.process.env[]'
       ;;
     nsenter)
       echo "kubectl get pod -n "${pod[1]}" "${pod[2]}" -o yaml | yq '.status.containerStatuses[0].containerID' | sed -r 's/containerd:\/\/(.*)/\1/g'"
@@ -213,4 +222,47 @@ k() {
         esac
     ;;
   esac
+}
+
+# Print the expiry of the PEM cert on stdin as "YYYY-MM-DD (Nd)"
+_kce_expiry() {
+  local enddate
+  enddate=$(openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 | tr -s ' ')
+  [ -n "$enddate" ] || { printf -- "-\n"; return; }
+  jq -rn --arg d "$enddate" '($d | strptime("%b %d %H:%M:%S %Y GMT") | mktime) as $t
+    | "\($t | strftime("%Y-%m-%d")) (\((($t - now) / 86400) | floor)d)"'
+}
+
+# Show the served cert and CA expiry for every cluster in the current kubeconfig
+kube-cert-expiry() {
+  local name server ca_data ca_file insecure hostport host served ca
+  {
+    printf 'CLUSTER\tSERVER\tSERVED CERT\tCA\n'
+    while IFS=$'\x1f' read -r name server ca_data ca_file insecure; do
+      hostport=${server#*://}
+      hostport=${hostport%%/*}
+      if [[ $hostport == *\] || $hostport != *:* ]]; then hostport+=":443"; fi
+      host=${hostport%:*}; host=${host#\[}; host=${host%\]}
+
+      served=$(timeout 5 openssl s_client -connect "$hostport" -servername "$host" </dev/null 2>/dev/null | _kce_expiry)
+      [ "$served" = "-" ] && served="unreachable"
+
+      if [ -n "$ca_data" ]; then
+        ca=$(printf '%s' "$ca_data" | base64 -d 2>/dev/null | _kce_expiry)
+      elif [ -n "$ca_file" ]; then
+        ca=$(_kce_expiry < "$ca_file")
+      elif [ "$insecure" = "true" ]; then
+        ca="insecure-skip-verify"
+      else
+        ca="system trust"
+      fi
+
+      printf '%s\t%s\t%s\t%s\n' "$name" "$server" "$served" "$ca"
+    done < <(kubectl config view --raw -o json | jq -r '.clusters[] | [
+        .name, .cluster.server,
+        (.cluster["certificate-authority-data"] // ""),
+        (.cluster["certificate-authority"] // ""),
+        (.cluster["insecure-skip-tls-verify"] // false | tostring)
+      ] | join("\u001f")')
+  } | column -t -s $'\t'
 }
