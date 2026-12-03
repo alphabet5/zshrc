@@ -85,7 +85,7 @@ def is_open(ip, port, timeout=5):
     return False
 
 
-def connect(host, agent_forwarding=True):
+def connect(host, agent_forwarding=True, fallback=None):
     key_file = os.getenv("SSH_KEY_FILE", "~/.ssh/id_rsa")
     key_file_expanded = os.path.expanduser(key_file)
     key = paramiko.rsakey.RSAKey(filename=key_file_expanded)
@@ -104,12 +104,19 @@ def connect(host, agent_forwarding=True):
     cm = _agent_forwarding_on_invoke_shell() if agent_forwarding else nullcontext()
     with cm:
         try:
-            conn = ConnectHandler(**info)
-        except (NetMikoAuthenticationException, ValueError, SSHException):
-            key_file = "~/.ssh/id_ed25519"
-            key_file_expanded = os.path.expanduser(key_file)
-            key = paramiko.ed25519key.Ed25519Key(filename=key_file_expanded)
-            info["pkey"] = key
+            try:
+                conn = ConnectHandler(**info)
+            except (NetMikoAuthenticationException, ValueError, SSHException):
+                key_file = "~/.ssh/id_ed25519"
+                key_file_expanded = os.path.expanduser(key_file)
+                key = paramiko.ed25519key.Ed25519Key(filename=key_file_expanded)
+                info["pkey"] = key
+                conn = ConnectHandler(**info)
+        except (NetMikoAuthenticationException, OSError, NetmikoTimeoutException):
+            if not fallback:
+                raise
+            host_log(host, "Key authentication failed, trying fallback username/password.")
+            info.update(username=fallback[0], password=fallback[1], use_keys=False, allow_agent=False, pkey=None, key_file=None)
             conn = ConnectHandler(**info)
     return conn
 
@@ -138,7 +145,7 @@ def try_parse_json(o):
         logging.error(f"Error parsing JSON: {e}")
         return o
 
-def run(var, commands, timing, scripts, local, agent_forwarding=True):
+def run(var, commands, timing, scripts, local, agent_forwarding=True, fallback=None):
     output = {}
     errors = {}
     simple = ""
@@ -168,7 +175,7 @@ def run(var, commands, timing, scripts, local, agent_forwarding=True):
     else:
         for retries in range(100):
             try:
-                conn = connect(var, agent_forwarding=agent_forwarding)
+                conn = connect(var, agent_forwarding=agent_forwarding, fallback=fallback)
                 host_log(var, "Connected.")
                 for command in commands:
                     if timing > 0:
@@ -278,9 +285,33 @@ if __name__ == "__main__":
         help="Disable SSH agent forwarding (enabled by default).",
     )
     parser.set_defaults(agent_forwarding=True)
+    parser.add_argument(
+        "--fallback-username",
+        help="Optional, username to try if key authentication fails. Requires --fallback-password.",
+    )
+    parser.add_argument(
+        "--fallback-password",
+        help="Optional, password to try if key authentication fails. Requires --fallback-username.",
+    )
+    parser.add_argument(
+        "--use-fallback-credentials",
+        action="store_true",
+        help="Read fallback credentials from RUN_COMMANDS_FALLBACK_USERNAME and RUN_COMMANDS_FALLBACK_PASSWORD (overridden by --fallback-username/--fallback-password).",
+    )
 
     # Parse arguments
     args = parser.parse_args()
+    fallback_username = args.fallback_username
+    fallback_password = args.fallback_password
+    if args.use_fallback_credentials:
+        fallback_username = fallback_username or os.getenv("RUN_COMMANDS_FALLBACK_USERNAME")
+        fallback_password = fallback_password or os.getenv("RUN_COMMANDS_FALLBACK_PASSWORD")
+        if not (fallback_username and fallback_password):
+            logger.error("--use-fallback-credentials requires RUN_COMMANDS_FALLBACK_USERNAME and RUN_COMMANDS_FALLBACK_PASSWORD to be set.")
+            sys.exit(1)
+    fallback = None
+    if fallback_username and fallback_password:
+        fallback = (fallback_username, fallback_password)
 
     # Extract parsed values
     vars = args.vars
@@ -313,7 +344,7 @@ if __name__ == "__main__":
     ex = ThreadPoolExecutor(max_workers=args.parallel)
     for var in vars:
         # host_list.append({"hostname": host})
-        futures.append(ex.submit(run, var=var, commands=commands, timing=timing, scripts=scripts, local=args.local, agent_forwarding=args.agent_forwarding))
+        futures.append(ex.submit(run, var=var, commands=commands, timing=timing, scripts=scripts, local=args.local, agent_forwarding=args.agent_forwarding, fallback=fallback))
 
     for future in futures:
         var, output, errors, simple = future.result()

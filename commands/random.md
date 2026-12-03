@@ -43,3 +43,9 @@ brew install gitleaks
 brew install detect-secrets
 ```
 
+## finding the version of nginx running and context like docker container or rke2 pod
+
+```bash
+for p in $(pgrep -f "^nginx: master"); do v=$(sudo grep -aoE "nginx/[0-9]+\.[0-9]+\.[0-9]+" /proc/$p/exe | head -1); c=$(grep -oE "[0-9a-f]{64}" /proc/$p/cgroup | tail -1); if [ -z "$c" ]; then i="host"; elif grep -q docker /proc/$p/cgroup; then i=$(sudo docker inspect -f "docker name={{.Name}} image={{.Config.Image}}" $c); else i=$(sudo CRI_CONFIG_FILE=/var/lib/rancher/rke2/agent/etc/crictl.yaml /var/lib/rancher/rke2/bin/crictl inspect -o go-template --template "rke2 ns={{index .status.labels \"io.kubernetes.pod.namespace\"}} pod={{index .status.labels \"io.kubernetes.pod.name\"}} image={{.status.image.image}}" $c); fi; echo "$(hostname) pid=$p $v $i"; done
+```
+

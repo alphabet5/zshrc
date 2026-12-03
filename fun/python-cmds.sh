@@ -90,3 +90,6 @@ function host() {
     python3 $MYDIR/python/host.py "$@"
 }
 
+function kube-overprovisioned() {
+    python3 $MYDIR/python/kube-overprovisioned.py "$@"
+}

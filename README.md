@@ -22,7 +22,13 @@ brew uninstall gnu-sed
 - python
 ```bash
 uv venv
-uv pip install rich textual jira requests pyperclip diagrams pandas netmiko joblib tqdm
+uv pip install rich textual jira requests pyperclip diagrams pandas netmiko joblib tqdm pipreqs
+```
+
+Update packages with
+
+```
+uv pip install -U $(uv pip freeze | cut -d= -f1)
 ```
 
 ```bash
@@ -39,6 +45,11 @@ brew install jo
 brew install arp-scan
 brew install egctl
 brew install regclient
+brew install az-cli
+brew tap fwdcloudsec/granted
+brew install fwdcloudsec/granted/granted
+brew install oath-toolkit
+brew install --cask terraform-linters/tap/tflint
 ```
 
 ### coredns
